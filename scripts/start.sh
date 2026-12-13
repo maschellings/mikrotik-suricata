@@ -8,8 +8,10 @@
 #    the TZSP stream and tcpreplay feeds it in on one end, Suricata
 #    listens on the other end in af-packet mode.
 # 3. Refreshes Emerging Threats Open rules on every start.
-# 4. Watches for WAN IP changes every 15 minutes and restarts Suricata
-#    (via the container's restart policy) so HOME_NET stays accurate.
+# 4. Watches for WAN IP changes every 15 minutes and restarts the
+#    container (via its restart policy) so HOME_NET stays accurate.
+# 5. Starts alert-bridge, which turns alerts into MikroTik address-list
+#    bans and Telegram messages (observe-only unless DRY_RUN=0).
 set -e
 
 WAN4=$(curl -s -4 --max-time 5 https://api.ipify.org || true)
@@ -30,16 +32,18 @@ ip link set veth-tzsp1 up
 
 suricata-update
 
-# Background watcher: if the public IPv4 changes, kill Suricata so the
-# container's restart policy (e.g. `restart: unless-stopped`) brings it
-# back up with a freshly detected HOME_NET.
+# Background watcher: if the public IPv4 changes, stop Suricata so the
+# container's restart policy (`restart: unless-stopped`) brings it back
+# up with a freshly detected HOME_NET. Suricata runs as PID 1 (see the
+# exec at the end), so signalling PID 1 stops the container; this needs
+# no pkill/procps, which the image does not ship.
 (
   while true; do
     sleep 900
     N=$(curl -s -4 --max-time 5 https://api.ipify.org || true)
-    if [ "$N" != "$WAN4" ]; then
+    if [ -n "$N" ] && [ "$N" != "$WAN4" ]; then
       echo "WAN IP changed ($WAN4 -> $N), restarting container"
-      pkill suricata
+      kill -TERM 1
       exit 0
     fi
   done
@@ -59,4 +63,17 @@ suricata-update
 
 tzsp2pcap -f | tcpreplay --topspeed -i veth-tzsp0 - &
 
-exec suricata -c /etc/suricata/suricata.yaml -i veth-tzsp1 --runmode=single
+# alert-bridge: settings come from the container environment (set in
+# docker-compose.yml / the Portainer stack). An optional env file is still
+# read if present, for manual setups. Restarted if it ever exits.
+(
+  if [ -f /opt/alert-bridge/env ]; then
+    set -a; . /opt/alert-bridge/env; set +a
+  fi
+  while true; do
+    python3 /opt/alert-bridge/alert-bridge.py >> /var/log/suricata/alert-bridge.log 2>&1 || true
+    sleep 30
+  done
+) &
+
+exec suricata -c /etc/suricata/suricata.yaml --af-packet=veth-tzsp1 --runmode=workers
