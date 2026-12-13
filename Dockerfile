@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y \
     zlib1g zlib1g-dev libcap-ng-dev libcap-ng0 libmagic-dev \
     libjansson-dev libpcre2-dev pkg-config \
     python3 python3-yaml python3-setuptools \
-    wget curl git iproute2 tcpreplay jq ca-certificates && \
+    wget curl git iproute2 tcpreplay jq ca-certificates tzdata && \
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && \
     . "$HOME/.cargo/env" && \
     LATEST_FILE=$(curl -s https://www.openinfosecfoundation.org/download/ | \
@@ -39,12 +39,15 @@ RUN awk 'BEGIN{in_block=0} \
       if(in_block && /interface: veth-tzsp1/){print "    checksum-checks: no"; print "    threads: 4"} \
     }' /etc/suricata/suricata.yaml > /tmp/s.yaml && mv /tmp/s.yaml /etc/suricata/suricata.yaml
 
-# Disable the periodic stats.log dump.
-RUN sed -i '/^stats:/,/enabled:/ s/enabled: yes/enabled: no/' /etc/suricata/suricata.yaml
+# Keep Suricata's counters running in memory (the global `stats:` block
+# stays enabled: alert-bridge reads them through the unix socket with
+# `dump-counters` for its health checks and daily report), but write them
+# nowhere: the stats.log output is switched off. It used to grow by
+# hundreds of MB.
+RUN sed -i '/^  - stats:$/,/filename: stats.log/ s/enabled: yes/enabled: no/' /etc/suricata/suricata.yaml
 
-# The eve-log `- stats:` sub-type depends on the global stats block above;
-# leaving it enabled while stats are globally disabled makes Suricata
-# refuse to start. Comment it out (context-anchored, not by line number).
+# Keep counters out of eve.json as well: comment out the eve-log `- stats:`
+# sub-type (context-anchored, not by line number).
 RUN sed -i -z 's/\( *\)- stats:\n\( *\)totals: yes       # stats for all threads merged together/\1#- stats:\n\2totals: yes       # stats for all threads merged together/' /etc/suricata/suricata.yaml
 
 # Enable the threshold file (used for rule tuning later).
@@ -63,7 +66,8 @@ RUN set -e; y=/etc/suricata/suricata.yaml; \
     grep -q '^    checksum-checks: no' $y || { echo "PATCH FAILED: checksum-checks"; exit 1; }; \
     grep -q '^    threads: 4' $y || { echo "PATCH FAILED: threads"; exit 1; }; \
     grep -q '^threshold-file: /etc/suricata/threshold.config' $y || { echo "PATCH FAILED: threshold-file"; exit 1; }; \
-    sed -n '/^stats:/,/enabled:/p' $y | grep -q 'enabled: no' || { echo "PATCH FAILED: stats"; exit 1; }; \
+    sed -n '/^stats:/,/enabled:/p' $y | grep -q 'enabled: yes' || { echo "PATCH FAILED: stats (counters must stay on)"; exit 1; }; \
+    sed -n '/^  - stats:$/,/filename: stats.log/p' $y | grep -q 'enabled: no' || { echo "PATCH FAILED: stats.log output"; exit 1; }; \
     suricata -T -c $y -S /dev/null > /tmp/t.log 2>&1 || { cat /tmp/t.log; echo "PATCH FAILED: suricata -T"; exit 1; }; \
     rm -f /tmp/t.log; echo "suricata.yaml patches verified"
 

@@ -199,6 +199,16 @@ in both directions; the `input` rule covers traffic aimed at the router
 itself. Use your real WAN interface for `<wan>` (for a VLAN-tagged
 uplink, the VLAN interface, not the physical port).
 
+Two more rules mirror the DNS lookups that LAN hosts and WireGuard peers
+make to the router, so that alert-bridge can report a host looking up a
+malicious name (see the README):
+
+```
+/ip firewall mangle
+add chain=input in-interface=!<wan> protocol=udp dst-port=53 action=sniff-tzsp sniff-target=172.18.0.2 sniff-target-port=37008 comment="Suricata: DNS LAN et WireGuard"
+add chain=input in-interface=!<wan> protocol=tcp dst-port=53 action=sniff-tzsp sniff-target=172.18.0.2 sniff-target-port=37008 comment="Suricata: DNS LAN et WireGuard (TCP)"
+```
+
 ## Verifying it all works
 
 From the Suricata container's console (**Containers → suricata-ids →
@@ -265,8 +275,10 @@ TG_TOKEN=<Telegram bot token, optional>
 TG_CHAT=<Telegram chat id, optional>
 ```
 
-then **Pull and redeploy**. `MT_HOST`, `MT_USER` and the ban tiers have
-working defaults in `docker-compose.yml`.
+then **Pull and redeploy**. `MT_HOST`, `MT_USER`, the ban tiers, the
+time zone (`TZ=Europe/Brussels`) and the daily report time
+(`REPORT_TIME=06:00`) have working defaults in `docker-compose.yml`;
+add them to the stack variables only to change them.
 
 Leave it in observe-only mode for a few days, then look at what it
 would have banned:
@@ -292,3 +304,20 @@ after a few minutes:
 
 To stop all blocking at once:
 `/ip firewall raw disable [find comment~"Suricata"]`.
+
+## 16. Optional: DNS sinkhole
+
+With `DNS_SINKHOLE=1`, a malware, C2 or phishing lookup from the LAN
+also makes the router answer `NXDOMAIN` for that name, for the whole
+network, for 24 hours. Check first that your RouterOS version accepts
+such an entry, from a terminal:
+
+```
+/ip dns static add name=sinkhole-test.invalid type=NXDOMAIN match-subdomain=yes comment=suricata-sinkhole
+/ip dns static print where comment=suricata-sinkhole
+/ip dns static remove [find comment=suricata-sinkhole]
+```
+
+Leave it off for a few weeks and look at the DNS messages first: a
+false positive would break a legitimate site for everybody until the
+entry expires. Names in `DNS_WHITELIST` are never sinkholed.
