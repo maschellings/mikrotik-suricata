@@ -315,7 +315,7 @@ retention.
 ## License
 
 This repository (the Dockerfile, `start.sh`, `comment_eve_types.py`,
-`alert-bridge.py`, the tests and `docker-compose.yml`) is licensed under
+`alert-bridge.py` and `docker-compose.yml`) is licensed under
 the [GNU Affero General Public License v3.0](LICENSE).
 
 Note that AGPLv3's key obligation, providing source to anyone who
