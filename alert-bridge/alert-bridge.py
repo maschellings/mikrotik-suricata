@@ -629,7 +629,9 @@ def suricata_command(command: str, timeout: float = 10.0) -> dict | None:
         s.settimeout(timeout)
         s.connect(SURICATA_SOCKET)
         def exchange(payload: dict) -> dict:
-            s.sendall(json.dumps(payload).encode())
+            # Suricata 8 reads newline-terminated messages: without the "\n"
+            # it logs "incomplete client message" and closes the connection.
+            s.sendall((json.dumps(payload) + "\n").encode())
             buf = b""
             while True:
                 chunk = s.recv(65536)
