@@ -31,6 +31,14 @@ services:
       BLOCK_TIERS: ${BLOCK_TIERS:-3600,86400,604800,2592000}
       RECIDIVE_WINDOW: ${RECIDIVE_WINDOW:-604800}
       FORGET_AFTER: ${FORGET_AFTER:-2592000}
+      # Monitoring: daily report time (local, see TZ) and silence alert.
+      TZ: ${TZ:-Europe/Brussels}
+      REPORT_TIME: ${REPORT_TIME:-06:00}
+      SILENCE_MINUTES: ${SILENCE_MINUTES:-30}
+      # DNS lookups from the LAN (needs the DNS mirror rule, see README).
+      # DNS_SINKHOLE=1 makes the router answer NXDOMAIN for the domain.
+      DNS_SINKHOLE: ${DNS_SINKHOLE:-0}
+      DNS_WHITELIST: ${DNS_WHITELIST:-}
     volumes:
       # eve.json, alert-bridge.log and the ban history survive redeploys.
       - suricata-logs:/var/log/suricata

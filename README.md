@@ -70,7 +70,7 @@ network interface.
 | `af-packet` interface `eth0` → `veth-tzsp1` | Suricata needs to listen on the decoded side of the veth pair, not a real NIC. |
 | `checksum-checks: no` on that interface | Mirrored packets never carry a valid hardware-offloaded checksum, so Suricata would otherwise flag every packet as `SURICATA TCPv4 invalid checksum`. |
 | `threads: 4` on that interface, `--runmode=workers` | Single-threaded capture dropped about 4.5 % of 95 million packets on a CCR2116; 4 worker threads dropped none, even with two simultaneous speed tests. |
-| `stats: enabled: no` + the `eve-log` `- stats:` sub-type commented out | Disables the periodic stats dump. The eve-log stats sub-type errors out at startup if left enabled while the global stats block is off. |
+| `stats.log` output disabled, `eve-log` `- stats:` sub-type commented out, global `stats:` kept on | Suricata's counters stay available in memory (alert-bridge reads them through the unix socket for its health checks) without writing them anywhere; `stats.log` used to grow by hundreds of MB. |
 | `threshold-file:` uncommented | Enables `/etc/suricata/threshold.config` for rule tuning (suppressing noisy signatures). |
 | `eve-log` → `types:` trimmed to `- alert:` only | `eve.json` otherwise fills up with `flow`, `dns`, `http`, `tls`, etc. records for every connection. See `scripts/comment_eve_types.py`. |
 
@@ -115,13 +115,14 @@ the packet addresses.
 
 | Who opened the connection | Alert | Action |
 |---|---|---|
-| Internet | Reputation list (`ET DROP`, `ET CINS`, `ET DSHIELD`, `ET TOR`...) | Ban, silent, counted in the daily digest |
-| Internet | `ET SCAN` over TCP | Ban, silent, counted in the daily digest |
+| Internet | Reputation list (`ET DROP`, `ET CINS`, `ET DSHIELD`, `ET TOR`...) | Ban, silent, counted in the daily report |
+| Internet | `ET SCAN` over TCP | Ban, silent, counted in the daily report |
 | Internet | Any other TCP alert (exploit, `ATTACK_RESPONSE`...) | Ban + Telegram message |
 | Internet | UDP / ICMP, not reputation-listed | No ban (the source may be spoofed), logged only |
 | LAN | Malware, C2, phishing, `ATTACK_RESPONSE`, reputation | Ban the destination + Telegram message |
 | LAN | Informational families (`ET INFO`, `ET P2P`, `ET POLICY`, `ET USER_AGENTS`, `ET HUNTING`) | No ban, logged only |
 | LAN | Anything else (e.g. an outbound scan) | Telegram message |
+| LAN host → its gateway, port 53 | Malware, C2, phishing, exploit kit, coin mining lookup | Telegram message (see "DNS lookups from the LAN") |
 | Either | Private ranges, own public IP, public resolvers, `EXTRA_WHITELIST` | Never banned |
 
 UDP and ICMP sources can be forged, so a UDP alert that is not
@@ -156,11 +157,88 @@ holds, with the time it has left, retrying while the REST API is not up
 yet. When the container runs on the router itself, a router reboot
 restarts the bridge too, so the restore is automatic.
 
+### DNS lookups from the LAN
+
+LAN hosts usually ask their gateway, and the router asks its upstream
+resolver from its own `output` chain, which the WAN mirrors do not see.
+With the extra DNS mirror (see "RouterOS side"), Suricata sees each
+lookup with the host that made it, e.g. `192.168.30.40 → 192.168.30.1:53`.
+
+Both ends are private, so these alerts are handled before the
+whitelist: a lookup matching a malware, C2, phishing, exploit kit or
+coin mining signature sends a Telegram message with the host, the name
+it asked for and the signature, at most once per host and name per hour
+(`DNS_COOLDOWN`). Other lookups (informational signatures) are ignored.
+
+An address-list holds addresses, not names, and the router's answer to
+the host is not mirrored, so the resolved address is unknown: these
+alerts never ban anything by themselves. If the host then connects to
+a reputation-listed address, the outbound ban applies as usual.
+
+Optional, off by default: with `DNS_SINKHOLE=1`, a malware, C2 or
+phishing lookup also adds a static entry on the router that answers
+`NXDOMAIN` for the name and its subdomains, for the whole network, for
+`DNS_SINKHOLE_SECONDS` (24 h by default). The bridge removes it when the
+time is over, also after restarts. Names in `DNS_WHITELIST` (and their
+subdomains) are never sinkholed. A false positive breaks that site for
+everybody until the entry expires: look at the quality of these alerts
+for a while before turning it on.
+
+Hosts that bypass the router's resolver with encrypted DNS (DoT, DoH,
+common in recent browsers) stay out of reach.
+
+### Monitoring and daily report
+
+Once a minute the bridge samples Suricata's counters (through its unix
+socket), the datagrams dropped on the TZSP socket (`/proc/net/udp`,
+the only place where losses before Suricata are visible), Suricata's
+memory and CPU, the free space on the log volume and the size of
+`eve.json`. Samples are rolled up per hour and kept for 90 days in
+`/var/log/suricata/alert-bridge-metrics.json`.
+
+Each finished hour is compared with the **median of the same hour over
+the previous 7 days**, so a busy evening or a nightly update window is
+not taken for an anomaly (at least 3 past days are needed).
+
+| Check | Threshold | Reported |
+|---|---|---|
+| No packet received | 5 min (`STALL_MINUTES`) | At once, then a message when it recovers |
+| No alert at all | 30 min (`SILENCE_MINUTES`) | At once, then a message when it recovers |
+| Suricata's control socket not answering | 5 min | At once, then a message when it recovers |
+| Capture losses (kernel or TZSP) over an hour | ≥ 5 % / ≥ 0.5 % | At once / in the report |
+| Traffic or alert volume vs. the usual median | ≥ 5× / ≤ 0.2× | At once / in the report |
+| Suricata's memory | up every day for 3 days, +20 % | In the report |
+| Rules loaded | down more than 10 % since the last report | In the report |
+| Free space on the log volume | < 10 % | At once, once a day |
+| Ban refused by the router | any | At once, at most once an hour |
+
+Every day at `REPORT_TIME` (06:00 by default, in the `TZ` time zone) the
+bridge sends a report, even on a quiet day:
+
+```
+Suricata, rapport du 14/12 (sur 24 h)
+
+Capture : 182,0 M paquets, pertes 0,00 % (noyau) / 0,02 % (TZSP)
+Alertes : 6,1 k, dont 4,2 k ignorées (sévérité 3)
+Bans posés : 1 h 1180, 24 h 412, 7 j 38, 30 j 0 | déjà bannies : 213
+Bans actifs : 671 (routeur : 671)
+Sondes non bloquées : 61 | Échecs routeur : 0
+DNS suspect côté LAN : aucun
+
+Ressources : Suricata 1,9 Go RAM (stable), CPU 6 %, volume 97 % libre, eve.json +15,2 Mo
+Anomalies : aucune
+```
+
+The report is also the liveness signal for what the bridge cannot
+report itself: **if it does not arrive, the container is down.** It is
+only sent within two hours after `REPORT_TIME`; a bridge started later
+waits for the next day.
+
 ### Notifications
 
 - One Telegram message per notified alert (see the table above).
-- A daily digest with the number of silent bans per tier, sent with the
-  first alert of the day.
+- One message per suspicious DNS lookup from the LAN.
+- The immediate monitoring messages above, and the daily report.
 - A message when bans were restored after a restart, and when the ban
   cap (`MAX_BLOCKS`) is reached.
 
@@ -181,6 +259,16 @@ the repository.
 | `BLOCK_TIERS` | `3600,86400,604800,2592000` | Ban lengths in seconds |
 | `RECIDIVE_WINDOW` | `604800` | A return within this delay after a ban moves up one tier |
 | `FORGET_AFTER` | `2592000` | After this delay, an IP starts again at the first tier |
+| `TZ` | `Europe/Brussels` | Time zone of the daily report |
+| `REPORT_TIME` | `06:00` | Time of the daily report |
+| `SILENCE_MINUTES` | `30` | Alert when no alert at all arrives for this long |
+| `DNS_SINKHOLE` | `0` | `1` = answer NXDOMAIN on the router for malicious names |
+| `DNS_WHITELIST` | empty | Comma-separated names never sinkholed (subdomains included) |
+
+Less common settings, with their defaults: `STALL_MINUTES=5`,
+`SPIKE_RATIO=5`, `DIP_RATIO=0.2`, `DROP_ALERT_PCT=5`,
+`DROP_REPORT_PCT=0.5`, `DISK_MIN_FREE=10`, `HOURLY_KEEP_DAYS=90`,
+`DNS_COOLDOWN=3600`, `DNS_SINKHOLE_SECONDS=86400`.
 
 The bridge logs every decision to `/var/log/suricata/alert-bridge.log`.
 To check what it would do before enabling bans:
@@ -220,6 +308,18 @@ add chain=input in-interface=<wan> action=sniff-tzsp sniff-target=<docker-host-i
 The first two cover traffic routed between the LAN and the internet,
 the third covers traffic aimed at the router itself (scans, brute
 force on its services).
+
+Two more rules mirror DNS lookups made to the router by anything that
+is not the WAN (LAN VLANs, WireGuard peers), for the DNS checks of
+alert-bridge:
+
+```
+/ip firewall mangle
+add chain=input in-interface=!<wan> protocol=udp dst-port=53 action=sniff-tzsp sniff-target=<docker-host-ip> sniff-target-port=37008 comment="Suricata: DNS LAN et WireGuard"
+add chain=input in-interface=!<wan> protocol=tcp dst-port=53 action=sniff-tzsp sniff-target=<docker-host-ip> sniff-target-port=37008 comment="Suricata: DNS LAN et WireGuard (TCP)"
+```
+
+DNS is light: these rules add a few kilobytes per second at most.
 
 If your Docker host's own container network isn't directly routable
 from RouterOS (common when running Docker nested inside a RouterOS
@@ -292,19 +392,15 @@ retention.
 
 ## Known limitations
 
-- **DNS lookups from the LAN are not seen.** LAN hosts usually ask the
-  router, and the router asks its upstream resolver from its own
-  `output` chain, which none of the mirrors cover. A host looking up a
-  command-and-control domain raises no alert. Mirroring DNS from the LAN
-  VLANs to the router, plus a bridge rule for LAN-to-gateway alerts,
-  would close this gap.
+- **Encrypted DNS is not seen.** With the DNS mirror, lookups made to the
+  router are covered; hosts using DoT or DoH towards a public resolver
+  are not.
 - **Traffic between VLANs is not mirrored**, only WAN traffic, so
   lateral movement inside the network is invisible.
 - **A banned IP is invisible to Suricata while banned**, since RAW runs
   before the mangle mirrors.
-- **No liveness signal yet.** If the capture chain stops, alerts stop,
-  which looks like a quiet day. The daily digest is only sent with the
-  first alert of the day.
+- **The bridge cannot report its own death.** If the whole container
+  stops, nothing is sent; the missing daily report is the signal.
 - The `sed`/`awk` config patches in the Dockerfile are anchored to the
   structure of the default `suricata.yaml` of the version fetched at
   build time; the check step makes a mismatch fail the build rather
