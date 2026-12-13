@@ -13,9 +13,32 @@ services:
       # container through the Docker host's routable IP, without needing
       # a dedicated route into the container's overlay network.
       - "37008:37008/udp"
+    environment:
+      # alert-bridge settings. In a Portainer stack, set the values under
+      # "Environment variables"; nothing secret lives in this file.
+      # DRY_RUN defaults to 1 (observe only): set it to 0 once the
+      # "would block" lines in alert-bridge.log look right.
+      DRY_RUN: ${DRY_RUN:-1}
+      MT_HOST: ${MT_HOST:-172.18.0.1}
+      MT_USER: ${MT_USER:-suricata}
+      MT_PASS: ${MT_PASS:-}
+      TG_TOKEN: ${TG_TOKEN:-}
+      TG_CHAT: ${TG_CHAT:-}
+      EXTRA_WHITELIST: ${EXTRA_WHITELIST:-}
+      MAX_BLOCKS: ${MAX_BLOCKS:-20000}
+      BLOCK_TIERS: ${BLOCK_TIERS:-3600,86400,604800,2592000}
+      RECIDIVE_WINDOW: ${RECIDIVE_WINDOW:-604800}
+      FORGET_AFTER: ${FORGET_AFTER:-2592000}
+    volumes:
+      # eve.json, alert-bridge.log and the ban history survive redeploys.
+      - suricata-logs:/var/log/suricata
     restart: unless-stopped
 
 networks:
   suricata-net:
     driver: bridge
     name: suricata-net
+
+volumes:
+  suricata-logs:
+    name: suricata-logs

@@ -1,0 +1,4 @@
+# Force LF line endings: a CRLF in start.sh breaks the container at start.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf

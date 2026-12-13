@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# alert-bridge secrets: only env.example belongs in the repo
+alert-bridge/env
+env
