@@ -2,6 +2,8 @@ services:
   suricata:
     build: .
     image: suricata-tzsp:latest
+    # Always build locally, never pull: this image is not on any registry.
+    pull_policy: build
     container_name: suricata-ids
     cap_add:
       - NET_ADMIN
