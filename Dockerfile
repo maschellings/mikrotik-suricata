@@ -1,4 +1,6 @@
 FROM debian:bookworm-slim
+ARG SURICATA_VERSION=8.0.9
+ARG SURICATA_SHA256=fcf4f12278cce0670633b91c9dd87b73d1939cdc86a08572e0f7632d56dcf518
 
 # --- Build dependencies + latest Suricata source + tzsp2pcap -------------
 RUN apt-get update && apt-get install -y \
@@ -9,14 +11,11 @@ RUN apt-get update && apt-get install -y \
     wget curl git iproute2 tcpreplay jq ca-certificates tzdata && \
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path && \
     . "$HOME/.cargo/env" && \
-    LATEST_FILE=$(curl -s https://www.openinfosecfoundation.org/download/ | \
-        grep -oE 'suricata-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | \
-        sort -V | uniq | tail -1) && \
-    echo "Suricata version detected: $LATEST_FILE" && \
-    wget https://www.openinfosecfoundation.org/download/$LATEST_FILE && \
-    tar xzf $LATEST_FILE && \
-    cd $(basename $LATEST_FILE .tar.gz) && \
-    ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var && \
+    wget https://www.openinfosecfoundation.org/download/suricata-${SURICATA_VERSION}.tar.gz && \
+    echo "${SURICATA_SHA256}  suricata-${SURICATA_VERSION}.tar.gz" | sha256sum -c - && \
+    tar xzf suricata-${SURICATA_VERSION}.tar.gz && \
+    cd suricata-${SURICATA_VERSION} && \
+    ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-gccmarch-native && \
     make && make install-full && \
     cd / && rm -rf suricata-*/ suricata-*.tar.gz && \
     git clone https://github.com/thefloweringash/tzsp2pcap.git /tmp/tzsp2pcap && \
