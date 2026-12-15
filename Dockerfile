@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y \
     libjansson-dev libpcre2-dev pkg-config \
     python3 python3-yaml python3-setuptools \
     wget curl git iproute2 tcpreplay jq ca-certificates tzdata && \
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && \
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path && \
     . "$HOME/.cargo/env" && \
     LATEST_FILE=$(curl -s https://www.openinfosecfoundation.org/download/ | \
         grep -oE 'suricata-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | \
