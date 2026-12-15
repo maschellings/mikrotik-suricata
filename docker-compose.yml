@@ -1,7 +1,6 @@
 services:
   suricata:
-    build: .
-    image: suricata-tzsp:latest
+  image: ghcr.io/maschellings/mikrotik-suricata:1.3.0
     # Always build locally, never pull: this image is not on any registry.
     pull_policy: build
     container_name: suricata-ids
