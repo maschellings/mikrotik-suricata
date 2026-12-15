@@ -1,6 +1,6 @@
 services:
   suricata:
-    image: ghcr.io/maschellings/mikrotik-suricata:1.3.1
+    image: ghcr.io/maschellings/mikrotik-suricata:1.3.2
     container_name: suricata-ids
     cap_add:
       - NET_ADMIN
