@@ -1,4 +1,4 @@
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG SURICATA_VERSION=8.0.9
 ARG SURICATA_SHA256=fcf4f12278cce0670633b91c9dd87b73d1939cdc86a08572e0f7632d56dcf518
 
